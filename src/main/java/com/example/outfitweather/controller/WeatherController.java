@@ -1,5 +1,6 @@
 package com.example.outfitweather.controller;
 
+import com.example.outfitweather.dto.HourlyWeatherResponse;
 import com.example.outfitweather.dto.WeatherResponse;
 import com.example.outfitweather.service.WeatherService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +23,20 @@ public class WeatherController {
             @RequestParam("latitude") double latitude,
             @RequestParam("longitude") double longitude
     ) {
+        validateCoordinates(latitude, longitude);
+        return weatherService.getWeather(latitude, longitude);
+    }
+
+    @GetMapping("/api/weather/hourly")
+    public HourlyWeatherResponse hourlyWeather(
+            @RequestParam("latitude") double latitude,
+            @RequestParam("longitude") double longitude
+    ) {
+        validateCoordinates(latitude, longitude);
+        return weatherService.getHourlyWeather(latitude, longitude);
+    }
+
+    private static void validateCoordinates(double latitude, double longitude) {
         if (!Double.isFinite(latitude)
                 || latitude < -90 || latitude > 90) {
             throw new ResponseStatusException(
@@ -37,7 +52,5 @@ public class WeatherController {
                     "经度必须在 -180 到 180 之间"
             );
         }
-
-        return weatherService.getWeather(latitude, longitude);
     }
 }

@@ -1,5 +1,7 @@
 package com.example.outfitweather.service;
 
+import com.example.outfitweather.dto.HourlyWeatherResponse;
+import com.example.outfitweather.dto.HourlyWeatherResponse.HourlyTemperature;
 import com.example.outfitweather.dto.WeatherResponse;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.stereotype.Service;
@@ -12,6 +14,7 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -20,6 +23,14 @@ public class WeatherService {
     private final RestClient restClient;
 
     public WeatherService() {
+        this(createRestClient());
+    }
+
+    WeatherService(RestClient restClient) {
+        this.restClient = restClient;
+    }
+
+    private static RestClient createRestClient() {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
@@ -29,7 +40,7 @@ public class WeatherService {
 
         requestFactory.setReadTimeout(Duration.ofSeconds(10));
 
-        this.restClient = RestClient.builder()
+        return RestClient.builder()
                 .baseUrl("https://api.open-meteo.com")
                 .requestFactory(requestFactory)
                 .build();
@@ -55,6 +66,58 @@ public class WeatherService {
                 .body(OpenMeteoResponse.class);
 
         return toWeatherResponse(result);
+    }
+
+    public HourlyWeatherResponse getHourlyWeather(double latitude, double longitude) {
+        OpenMeteoHourlyResponse result = restClient.get()
+                .uri(uriBuilder -> uriBuilder
+                        .path("/v1/forecast")
+                        .queryParam("latitude", latitude)
+                        .queryParam("longitude", longitude)
+                        .queryParam("hourly", "temperature_2m")
+                        .queryParam("forecast_days", 1)
+                        .queryParam("temperature_unit", "celsius")
+                        .queryParam("timezone", "auto")
+                        .build())
+                .retrieve()
+                .body(OpenMeteoHourlyResponse.class);
+
+        if (result == null || result.timezone() == null || result.timezone().isBlank()
+                || result.hourly() == null || result.hourly().time() == null
+                || result.hourly().temperature() == null) {
+            throw new RestClientException("天气服务未返回必要的逐小时天气数据");
+        }
+
+        HourlyWeather hourly = result.hourly();
+        if (hourly.time().size() != 24 || hourly.temperature().size() != 24) {
+            throw new RestClientException("天气服务返回的全天逐小时数据不完整");
+        }
+
+        List<HourlyTemperature> points = new ArrayList<>(24);
+        LocalDateTime startOfDay = null;
+        for (int i = 0; i < hourly.time().size(); i++) {
+            String time = hourly.time().get(i);
+            if (time == null) {
+                throw new RestClientException("天气服务返回的逐小时时间缺失");
+            }
+            LocalDateTime localTime;
+            try {
+                localTime = LocalDateTime.parse(time);
+            } catch (DateTimeParseException exception) {
+                throw new RestClientException("天气服务返回的逐小时时间格式无效", exception);
+            }
+            if (startOfDay == null) {
+                // 使用地点当地日期，不依赖后端服务器的日期或时区。
+                startOfDay = localTime.toLocalDate().atStartOfDay();
+            }
+            if (!localTime.equals(startOfDay.plusHours(i))) {
+                throw new RestClientException("天气服务返回的逐小时时间范围无效");
+            }
+            points.add(new HourlyTemperature(time, hourly.temperature().get(i)));
+        }
+
+        return new HourlyWeatherResponse(
+                startOfDay.toLocalDate().toString(), result.timezone(), "°C", List.copyOf(points));
     }
 
     static WeatherResponse toWeatherResponse(OpenMeteoResponse result) {
@@ -99,6 +162,15 @@ public class WeatherService {
     public record OpenMeteoResponse(
             CurrentWeather current,
             DailyWeather daily
+    ) {
+    }
+
+    public record OpenMeteoHourlyResponse(String timezone, HourlyWeather hourly) {
+    }
+
+    public record HourlyWeather(
+            List<String> time,
+            @JsonProperty("temperature_2m") List<Double> temperature
     ) {
     }
 

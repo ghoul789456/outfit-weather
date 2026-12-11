@@ -25,6 +25,14 @@ public class CityService {
     private final RestClient restClient;
 
     public CityService() {
+        this(openMeteoClient());
+    }
+
+    CityService(RestClient restClient) {
+        this.restClient = restClient;
+    }
+
+    private static RestClient openMeteoClient() {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .build();
@@ -34,13 +42,35 @@ public class CityService {
 
         requestFactory.setReadTimeout(Duration.ofSeconds(10));
 
-        this.restClient = RestClient.builder()
+        return RestClient.builder()
                 .baseUrl("https://geocoding-api.open-meteo.com")
                 .requestFactory(requestFactory)
                 .build();
     }
 
     public List<CityResponse> search(String keyword) {
+        List<CityResponse> cities = searchByName(keyword);
+        if (!cities.isEmpty()) {
+            return cities;
+        }
+
+        // 上游中文地名的收录方式不统一。过滤掉普通聚落后，再补查“市”字变体。
+        String alternative = alternateCityName(keyword);
+        return alternative == null ? cities : searchByName(alternative);
+    }
+
+    private static String alternateCityName(String keyword) {
+        if (!keyword.codePoints().allMatch(codePoint ->
+                Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN)) {
+            return null;
+        }
+        if (keyword.endsWith("市")) {
+            return keyword.length() > 2 ? keyword.substring(0, keyword.length() - 1) : null;
+        }
+        return keyword.length() < 100 ? keyword + "市" : null;
+    }
+
+    private List<CityResponse> searchByName(String keyword) {
         CitySearchResult result = restClient.get()
                 .uri(uriBuilder -> uriBuilder
                         .path("/v1/search")

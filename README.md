@@ -49,7 +49,46 @@ curl http://localhost:8080/actuator/health
 {"groups":["liveness","readiness"],"status":"UP"}
 ```
 
-业务接口尚未添加，访问根路径 `/` 返回 404 属于正常情况。
+访问根路径 `/` 返回 404 属于正常情况。
+
+## 全天逐小时气温
+
+```http
+GET /api/weather/hourly?latitude=31.2304&longitude=121.4737
+```
+
+传入地点的纬度（-90～90）和经度（-180～180）。后端调用 Open-Meteo，按地点当地时区获取今天 00:00～23:00 的 24 个逐小时气温点，单位为摄氏度。数据是天气模型预报，已过去的时刻也会保留。
+
+响应示例（仅截取前两个时间点，实际包含 24 项）：
+
+```json
+{
+  "date": "2026-12-08",
+  "timezone": "Asia/Shanghai",
+  "temperatureUnit": "°C",
+  "hourly": [
+    { "time": "2026-12-08T00:00", "temperature": 10.5 },
+    { "time": "2026-12-08T01:00", "temperature": 10.2 }
+  ]
+}
+```
+
+`time` 已经是地点当地时间，不带时区偏移。前端显示小时标签可直接截取字符串，避免用设备所在时区再次转换。气温缺测时为 `null`，应显示曲线断点，不要补成 0℃。
+
+```js
+const response = await fetch(
+  `${API_BASE_URL}/api/weather/hourly?latitude=${latitude}&longitude=${longitude}`
+);
+if (!response.ok) throw new Error("获取逐小时天气失败");
+const data = await response.json();
+const points = data.hourly.map(item => ({
+  hour: Number(item.time.slice(11, 13)),
+  temperature: item.temperature,
+}));
+// 可用全部点画曲线，仅在 8、10、12、14、18、22 时显示标签。
+```
+
+非法或缺少坐标返回 HTTP 400；上游请求失败、超时或返回不完整数据时返回 HTTP 502。现有 `/api/weather` 的返回格式保持不变。
 
 ## 测试与打包
 
